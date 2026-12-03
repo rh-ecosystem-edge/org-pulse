@@ -7,6 +7,14 @@ request. External snapshot replacements are visible without a backend restart or
 server-initiated Jira refresh. The API continues to expose `pipelineState`
 (`autofix-blocked` displays as **AI Blocked**) rather than raw Jira labels.
 
+AutoFix issue records in the snapshot and the project-qualified
+`sources/autofix/issues.json` artifact carry Jira `created` for display and Jira
+`updated` for reporting windows and trend buckets. In Last Week,
+`terminalAt` takes precedence for terminal issues when present. Rows with
+missing or invalid `updated` are still served in the dataset and count toward
+the all-time total. They need a valid timestamp to enter an Updated-based
+window.
+
 Two optional sidecar-produced status objects accompany the OSAC API response and
 module diagnostics:
 

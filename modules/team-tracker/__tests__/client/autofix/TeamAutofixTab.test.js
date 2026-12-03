@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
+import { Bar } from 'vue-chartjs'
 import TeamAutofixTab from '../../../client/components/autofix/TeamAutofixTab.vue'
 
 const mockEnabledSlugs = ref(['ai-impact', 'team-tracker'])
@@ -208,6 +209,31 @@ describe('TeamAutofixTab', () => {
 
     // API not called again
     expect(mockFetchAutofixData.mock.calls.length).toBe(initialCallCount)
+  })
+
+  it('uses Updated consistently in the team cards, chart and issue rows', async () => {
+    const merged = { ...sampleIssues[0], created: '2026-01-01' }
+    setupFetchSuccess({
+      ...sampleApiResponse,
+      issues: [
+        { ...merged, key: 'TEST-101', updated: '2026-06-01T09:00:00Z', terminalAt: '2026-05-20T09:00:00Z' },
+        { ...merged, key: 'TEST-102', updated: '2026-04-01' }
+      ]
+    })
+    const wrapper = mountTab()
+    await flushPromises()
+
+    expect(wrapper.get('tbody').text()).toContain('TEST-101')
+    expect(wrapper.get('tbody').text()).not.toContain('TEST-102')
+    for (const label of ['Total Issues', 'Bugs Fixed by AI']) {
+      const cardLabel = wrapper.findAll('p').find(p => p.text() === label)
+      expect(cardLabel.element.nextElementSibling.textContent).toBe('1')
+    }
+    const mergedTrend = wrapper.getComponent(Bar).props('data').datasets.find(dataset => dataset.label === 'Merged')
+    expect(mergedTrend.data).toEqual([0, 0, 0, 0, 0, 0, 0, 1])
+
+    await wrapper.findAll('button').find(button => button.text() === 'Last Week').trigger('click')
+    expect(wrapper.text()).not.toContain('TEST-101')
   })
 
   // Test 10

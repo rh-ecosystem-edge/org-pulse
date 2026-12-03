@@ -71,9 +71,9 @@ export function getLastWeekBounds() {
 
 export function issueTimestamp(issue, isLastWeek) {
   if (isLastWeek && TERMINAL_STATES.has(issue.pipelineState) && issue.terminalAt) {
-    return new Date(issue.terminalAt).getTime()
+    return Date.parse(issue.terminalAt)
   }
-  return new Date(issue.created).getTime()
+  return Date.parse(issue.updated)
 }
 
 /**

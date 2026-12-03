@@ -31,7 +31,7 @@ function createAutofixSnapshotFixture() {
     storage,
     projects: {
       get: projectId => projectId === 'osac' ? { projectId } : null,
-      readArtifact: () => null
+      readArtifact: (projectId, key) => ({ value: storage.readFromStorage(`projects/${projectId}/${key}`) })
     }
   }));
   const app = express();
@@ -42,6 +42,9 @@ function createAutofixSnapshotFixture() {
     router,
     publish(snapshot) {
       storage.writeToStorage('ai-impact/autofix-data.json', snapshot);
+    },
+    publishProject(envelope) {
+      storage.writeToStorage(`projects/${envelope.projectId}/${envelope.artifactKey}`, envelope);
     },
     publishStatus(collectionStatus, syncStatus) {
       storage.writeToStorage('ai-impact/autofix-collection-status.json', collectionStatus);
@@ -56,15 +59,15 @@ function createAutofixSnapshotFixture() {
   };
 }
 
-function blockedIssue(created) {
+function blockedIssue(created, updated = created) {
   return {
-    key: 'OSAC-6214',
-    summary: 'Fix osac-aap-gateway resource specs',
+    key: 'TEST-101',
+    summary: 'Synthetic blocked issue',
     status: 'POST',
     issueType: 'Bug',
     priority: 'Major',
     created,
-    updated: created,
+    updated,
     components: ['Core'],
     assignee: null,
     labels: ['jira-autofix', 'jira-autofix-blocked'],

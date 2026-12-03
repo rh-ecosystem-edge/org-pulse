@@ -16,7 +16,7 @@ displays them in the UI.
 Before any issue enters classification, the `fetchAutofixData()` function
 builds a JQL query. Project and pipeline-label filters are always included;
 the component-exclusion clause is added only when `autofixExcludedComponents`
-is nonempty, and the created-after clause only when `autofixCreatedAfter`
+is nonempty, and the updated-after clause only when `autofixCreatedAfter`
 has a value:
 
 | Filter | Source | Default |
@@ -24,7 +24,7 @@ has a value:
 | **Project scope** | `config.autofixProjects` | `['AIPCC', 'RHOAIENG']` |
 | **Pipeline labels** | `ALL_PIPELINE_LABELS` (union of `TRIAGE_LABELS` + `AUTOFIX_LABELS`) | See §2 |
 | **Component exclusion** | `config.autofixExcludedComponents` | `['Enclave', 'agentic-sdlc']` |
-| **Created-after date** | `config.autofixCreatedAfter` | `null` (no date floor) |
+| **Updated-on-or-after date** | `config.autofixCreatedAfter` (retained settings key) | `null` (no date floor) |
 
 All config values are validated against JQL injection (`validateJqlSafeString`
 in `modules/ai-impact/server/config.js`).
@@ -35,7 +35,7 @@ in `modules/ai-impact/server/config.js`).
 project IN ("AIPCC", "RHOAIENG")
   AND labels IN ("jira-triage-pending", "jira-triage-missing-info", …all 15 labels…)
   [AND (component IS EMPTY OR component NOT IN ("Enclave", "agentic-sdlc")) — when autofixExcludedComponents is nonempty]
-  [AND created >= "<date>" — when autofixCreatedAfter is set]
+  [AND updated >= "<date>" — when autofixCreatedAfter is set]
 ORDER BY created DESC
 ```
 
@@ -234,23 +234,22 @@ These examples are validated by the test suite:
 
 ### Standard Windows (week, month, 3months)
 
-Issues are bucketed by their `created` date. An issue created 3 weeks ago
-that later moved to `autofix-merged` appears as "merged" in the week it was
-created, not when it was merged. This is a known limitation — Jira labels
-do not carry timestamps for state transitions.
+Issues are bucketed by their Jira `updated` timestamp and counted under their
+current pipeline state. A later Jira edit can move an issue into a more recent
+bucket. Each bucket includes its start and excludes its end.
 
 ### Last Week Window
 
 The `lastWeek` time window uses Monday-to-Monday UTC boundaries
 (`getLastWeekBounds()`). For **terminal states** (`autofix-merged`,
 `autofix-rejected`, `autofix-max-retries`), it uses the `terminalAt`
-timestamp instead of `created`:
+timestamp when present:
 
 ```
 if (isLastWeek && TERMINAL_STATES.has(pipelineState) && terminalAt) {
   // bucket by terminalAt
 } else {
-  // bucket by created
+  // bucket by updated
 }
 ```
 
@@ -260,14 +259,13 @@ It finds the latest `labels` field change event where the terminal label
 the Last Week view to show issues that were *resolved* last week, even if
 they were *created* months earlier.
 
-For non-terminal issues in the `lastWeek` window, `created` is still used.
+For non-terminal issues in the `lastWeek` window, `updated` is used.
 
 ### Changelog Fetching
 
 Terminal-state issues have their changelogs fetched in batches of 10
-(`Promise.allSettled`). A failed changelog fetch logs a warning but does not
-prevent the issue from appearing — it simply has `terminalAt: null` and falls
-back to `created`-based bucketing.
+(`Promise.allSettled`). A failed changelog fetch logs a warning and leaves
+`terminalAt: null`, so the issue is bucketed by `updated`.
 
 ---
 

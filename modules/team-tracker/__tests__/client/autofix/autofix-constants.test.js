@@ -14,12 +14,12 @@ describe('autofix-constants', () => {
   describe('computeTeamMetrics', () => {
     it('computes correct metrics for a set of issues', () => {
       const issues = [
-        { key: 'A-1', created: '2026-05-20', pipelineState: 'autofix-merged', issueType: 'Bug' },
-        { key: 'A-2', created: '2026-05-21', pipelineState: 'autofix-review', issueType: 'Bug' },
-        { key: 'A-3', created: '2026-05-22', pipelineState: 'autofix-rejected', issueType: 'Story' },
-        { key: 'A-4', created: '2026-05-23', pipelineState: 'autofix-max-retries', issueType: 'Bug' },
-        { key: 'A-5', created: '2026-05-24', pipelineState: 'triage-pending', issueType: 'Bug' },
-        { key: 'A-6', created: '2026-01-01', pipelineState: 'autofix-merged', issueType: 'Bug' } // outside month window
+        { key: 'A-1', updated: '2026-05-20', pipelineState: 'autofix-merged', issueType: 'Bug' },
+        { key: 'A-2', updated: '2026-05-21', pipelineState: 'autofix-review', issueType: 'Bug' },
+        { key: 'A-3', updated: '2026-05-22', pipelineState: 'autofix-rejected', issueType: 'Story' },
+        { key: 'A-4', updated: '2026-05-23', pipelineState: 'autofix-max-retries', issueType: 'Bug' },
+        { key: 'A-5', updated: '2026-05-24', pipelineState: 'triage-pending', issueType: 'Bug' },
+        { key: 'A-6', updated: '2026-01-01', pipelineState: 'autofix-merged', issueType: 'Bug' } // outside month window
       ]
 
       const result = computeTeamMetrics(issues, 'month')
@@ -38,9 +38,9 @@ describe('autofix-constants', () => {
   describe('buildTeamTrendData', () => {
     it('produces correct weekly buckets for month time window', () => {
       const issues = [
-        { key: 'A-1', created: '2026-05-28', pipelineState: 'autofix-merged' },
-        { key: 'A-2', created: '2026-05-29', pipelineState: 'autofix-review' },
-        { key: 'A-3', created: '2026-05-15', pipelineState: 'triage-pending' }
+        { key: 'A-1', updated: '2026-05-28', pipelineState: 'autofix-merged' },
+        { key: 'A-2', updated: '2026-05-29', pipelineState: 'autofix-review' },
+        { key: 'A-3', updated: '2026-05-15', pipelineState: 'triage-pending' }
       ]
 
       const result = buildTeamTrendData(issues, 'month')
@@ -63,8 +63,8 @@ describe('autofix-constants', () => {
       const { start, end } = getLastWeekBounds()
       const midLastWeek = new Date(start + (end - start) / 2).toISOString()
       const issues = [
-        { key: 'A-1', created: '2026-01-01', terminalAt: midLastWeek, pipelineState: 'autofix-merged', issueType: 'Bug' },
-        { key: 'A-2', created: midLastWeek, terminalAt: null, pipelineState: 'autofix-review', issueType: 'Bug' }
+        { key: 'A-1', updated: '2026-01-01', terminalAt: midLastWeek, pipelineState: 'autofix-merged', issueType: 'Bug' },
+        { key: 'A-2', updated: midLastWeek, terminalAt: null, pipelineState: 'autofix-review', issueType: 'Bug' }
       ]
       const result = computeTeamMetrics(issues, 'lastWeek')
       expect(result.autofixStates.merged).toBe(1)
