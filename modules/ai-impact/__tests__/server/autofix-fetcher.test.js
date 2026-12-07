@@ -1,14 +1,64 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 
 const {
   classifyIssue,
   processIssue,
   extractTerminalAt,
+  fetchAutofixData,
   getLastWeekBounds,
   computeAutofixMetrics,
   buildTrendData,
   AUTOFIX_LABELS
 } = require('../../server/jira/autofix-fetcher')
+
+describe('fetchAutofixData', () => {
+  it('uses Created for the configured collection date floor', async () => {
+    const dateFloor = '2026-05-01'
+    const issues = [
+      { key: 'TEST-1', fields: { created: dateFloor, updated: '2026-06-01', labels: ['jira-autofix-review'] } },
+      { key: 'TEST-2', fields: { created: '2026-01-01', updated: '2026-06-01', labels: ['jira-autofix-review'] } }
+    ]
+    const jiraRequest = vi.fn(async path => {
+      const params = new URL(path, 'https://jira.example.test').searchParams
+      const jql = params.get('jql')
+      expect(params.get('fields').split(',')).toContain('updated')
+      expect(jql).toContain(`AND created >= "${dateFloor}"`)
+      expect(jql).not.toContain('AND updated >=')
+      expect(jql).toMatch(/ORDER BY created DESC$/)
+      return { issues: issues.filter(issue => issue.fields.created >= dateFloor), isLast: true }
+    })
+
+    expect(await fetchAutofixData(jiraRequest, {
+      autofixProjects: ['TEST'], autofixCreatedAfter: dateFloor
+    })).toMatchObject([{ key: 'TEST-1', created: dateFloor, updated: '2026-06-01' }])
+  })
+})
+
+describe('AutoFix reporting windows', () => {
+  it.each([['week', 7], ['month', 30], ['3months', 90]])('uses half-open Updated bounds for %s counts and buckets', (window, days) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-06-01T12:00:00Z'))
+      const start = new Date(Date.now() - days * 86400000).toISOString()
+      const issues = [
+        { created: '2025-12-01', updated: start, pipelineState: 'autofix-review' },
+        { created: '2025-12-01', updated: '2025-12-02', pipelineState: 'autofix-pending' },
+        { created: start, updated: null, pipelineState: 'autofix-pending' },
+        { created: start, updated: 'invalid', pipelineState: 'autofix-pending' },
+        { created: start, updated: new Date().toISOString(), pipelineState: 'autofix-pending' }
+      ]
+
+      expect(computeAutofixMetrics(issues, window)).toMatchObject({
+        windowTotal: 1, totalIssues: 5, autofixStates: { review: 1, pending: 0 }
+      })
+      const trend = buildTrendData(issues, window)
+      expect(trend.reduce((total, point) => total + point.total, 0)).toBe(1)
+      expect(trend.reduce((total, point) => total + point.review, 0)).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
 
 describe('classifyIssue', () => {
   it('returns autofix-merged for jira-autofix-merged', () => {
@@ -195,14 +245,14 @@ describe('computeAutofixMetrics', () => {
   const old = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000).toISOString()
 
   const issues = [
-    { created: recent, pipelineState: 'autofix-merged', components: ['A'] },
-    { created: recent, pipelineState: 'autofix-review', components: ['A'] },
-    { created: recent, pipelineState: 'autofix-rejected', components: ['A'] },
-    { created: recent, pipelineState: 'triage-missing-info', components: ['B'] },
-    { created: recent, pipelineState: 'triage-not-fixable', components: ['B'] },
-    { created: recent, pipelineState: 'triage-external', components: ['B'] },
-    { created: recent, pipelineState: 'triage-security-review', components: ['B'] },
-    { created: old, pipelineState: 'autofix-merged', components: ['A'] }
+    { updated: recent, pipelineState: 'autofix-merged', components: ['A'] },
+    { updated: recent, pipelineState: 'autofix-review', components: ['A'] },
+    { updated: recent, pipelineState: 'autofix-rejected', components: ['A'] },
+    { updated: recent, pipelineState: 'triage-missing-info', components: ['B'] },
+    { updated: recent, pipelineState: 'triage-not-fixable', components: ['B'] },
+    { updated: recent, pipelineState: 'triage-external', components: ['B'] },
+    { updated: recent, pipelineState: 'triage-security-review', components: ['B'] },
+    { updated: old, pipelineState: 'autofix-merged', components: ['A'] }
   ]
 
   it('computes metrics for a week window', () => {
@@ -236,9 +286,9 @@ describe('computeAutofixMetrics', () => {
 
     it('counts issues with autofix-* pipeline state as eligible', () => {
       const issues = [
-        { created: recent, labels: ['jira-autofix-merged', 'other-label'], pipelineState: 'autofix-merged' },
-        { created: recent, labels: ['jira-autofix-review'], pipelineState: 'autofix-review' },
-        { created: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' }
+        { updated: recent, labels: ['jira-autofix-merged', 'other-label'], pipelineState: 'autofix-merged' },
+        { updated: recent, labels: ['jira-autofix-review'], pipelineState: 'autofix-review' },
+        { updated: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' }
       ]
       const m = computeAutofixMetrics(issues, 'week')
       expect(m.eligibleCount).toBe(2)
@@ -248,9 +298,9 @@ describe('computeAutofixMetrics', () => {
 
     it('counts issues with autofix-* pipeline state regardless of labels', () => {
       const issues = [
-        { created: recent, labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged' },
-        { created: recent, labels: ['jira-autofix'], pipelineState: 'autofix-ready' },
-        { created: recent, labels: ['jira-triage-pending'], pipelineState: 'triage-pending' }
+        { updated: recent, labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged' },
+        { updated: recent, labels: ['jira-autofix'], pipelineState: 'autofix-ready' },
+        { updated: recent, labels: ['jira-triage-pending'], pipelineState: 'triage-pending' }
       ]
       const m = computeAutofixMetrics(issues, 'week')
       expect(m.eligibleCount).toBe(2) // Both autofix-merged and autofix-ready count
@@ -260,9 +310,9 @@ describe('computeAutofixMetrics', () => {
 
     it('includes non-autofix issues in denominator but not numerator', () => {
       const issues = [
-        { created: recent, labels: ['jira-autofix'], pipelineState: 'autofix-ready' },
-        { created: recent, labels: ['other-label'], pipelineState: 'unknown' },
-        { created: recent, labels: ['jira-triage-stale'], pipelineState: 'triage-stale' }
+        { updated: recent, labels: ['jira-autofix'], pipelineState: 'autofix-ready' },
+        { updated: recent, labels: ['other-label'], pipelineState: 'unknown' },
+        { updated: recent, labels: ['jira-triage-stale'], pipelineState: 'triage-stale' }
       ]
       const m = computeAutofixMetrics(issues, 'week')
       expect(m.eligibleCount).toBe(1)
@@ -272,8 +322,8 @@ describe('computeAutofixMetrics', () => {
 
     it('counts jira-autofix-candidate issues as eligible', () => {
       const issues = [
-        { created: recent, labels: ['jira-autofix-candidate'], pipelineState: 'triage-human-assigned' },
-        { created: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' }
+        { updated: recent, labels: ['jira-autofix-candidate'], pipelineState: 'triage-human-assigned' },
+        { updated: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' }
       ]
       const m = computeAutofixMetrics(issues, 'week')
       expect(m.eligibleCount).toBe(1)
@@ -288,8 +338,8 @@ describe('computeAutofixMetrics', () => {
 
     it('returns 0% when no issues have autofix-* pipeline state', () => {
       const issues = [
-        { created: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' },
-        { created: recent, labels: ['other-label'], pipelineState: 'unknown' }
+        { updated: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' },
+        { updated: recent, labels: ['other-label'], pipelineState: 'unknown' }
       ]
       const m = computeAutofixMetrics(issues, 'week')
       expect(m.eligibleCount).toBe(0)
@@ -299,10 +349,10 @@ describe('computeAutofixMetrics', () => {
 
     it('handles issues with missing or null pipelineState', () => {
       const issues = [
-        { created: recent, labels: ['jira-autofix'], pipelineState: 'autofix-ready' },
-        { created: recent, labels: ['other'], pipelineState: null },
-        { created: recent, labels: ['other'], pipelineState: undefined },
-        { created: recent, labels: ['other'] }
+        { updated: recent, labels: ['jira-autofix'], pipelineState: 'autofix-ready' },
+        { updated: recent, labels: ['other'], pipelineState: null },
+        { updated: recent, labels: ['other'], pipelineState: undefined },
+        { updated: recent, labels: ['other'] }
       ]
       const m = computeAutofixMetrics(issues, 'week')
       expect(m.eligibleCount).toBe(1)
@@ -313,16 +363,16 @@ describe('computeAutofixMetrics', () => {
     it('counts union of autofix-* state OR jira-autofix label', () => {
       const issues = [
         // Has autofix-* state but NOT label (bot removed label during processing)
-        { created: recent, labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged' },
-        { created: recent, labels: ['jira-autofix-review'], pipelineState: 'autofix-review' },
+        { updated: recent, labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged' },
+        { updated: recent, labels: ['jira-autofix-review'], pipelineState: 'autofix-review' },
         // Has jira-autofix label but NOT autofix-* state (queued, not yet processed or human took over)
-        { created: recent, labels: ['jira-autofix'], pipelineState: 'triage-pending' },
-        { created: recent, labels: ['jira-autofix'], pipelineState: 'unknown' },
+        { updated: recent, labels: ['jira-autofix'], pipelineState: 'triage-pending' },
+        { updated: recent, labels: ['jira-autofix'], pipelineState: 'unknown' },
         // Has BOTH state and label (rare but possible)
-        { created: recent, labels: ['jira-autofix', 'jira-autofix-pending'], pipelineState: 'autofix-pending' },
+        { updated: recent, labels: ['jira-autofix', 'jira-autofix-pending'], pipelineState: 'autofix-pending' },
         // Has NEITHER (not eligible)
-        { created: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' },
-        { created: recent, labels: ['other'], pipelineState: 'unknown' }
+        { updated: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' },
+        { updated: recent, labels: ['other'], pipelineState: 'unknown' }
       ]
       const m = computeAutofixMetrics(issues, 'week')
       expect(m.eligibleCount).toBe(5) // Union: 2 state-only + 2 label-only + 1 both
@@ -333,12 +383,12 @@ describe('computeAutofixMetrics', () => {
     it('eligibleCount can exceed autofixTotal when jira-autofix label exists without autofix-* state', () => {
       const issues = [
         // 3 issues with autofix-* state (counted in autofixTotal)
-        { created: recent, labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged' },
-        { created: recent, labels: ['jira-autofix-review'], pipelineState: 'autofix-review' },
-        { created: recent, labels: ['jira-autofix-pending'], pipelineState: 'autofix-pending' },
+        { updated: recent, labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged' },
+        { updated: recent, labels: ['jira-autofix-review'], pipelineState: 'autofix-review' },
+        { updated: recent, labels: ['jira-autofix-pending'], pipelineState: 'autofix-pending' },
         // 2 issues with jira-autofix label but no autofix-* state (NOT in autofixTotal, but eligible)
-        { created: recent, labels: ['jira-autofix'], pipelineState: 'triage-pending' },
-        { created: recent, labels: ['jira-autofix'], pipelineState: 'unknown' }
+        { updated: recent, labels: ['jira-autofix'], pipelineState: 'triage-pending' },
+        { updated: recent, labels: ['jira-autofix'], pipelineState: 'unknown' }
       ]
       const m = computeAutofixMetrics(issues, 'week')
       expect(m.autofixTotal).toBe(3) // Only autofix-* states
@@ -351,9 +401,9 @@ describe('computeAutofixMetrics', () => {
     const now = new Date()
     const recent = new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000).toISOString()
     const issues = [
-      { created: recent, labels: ['jira-autofix'], pipelineState: 'autofix-merged' },
-      { created: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' },
-      { created: recent, labels: ['jira-triage-stale'], pipelineState: 'triage-stale' }
+      { updated: recent, labels: ['jira-autofix'], pipelineState: 'autofix-merged' },
+      { updated: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' },
+      { updated: recent, labels: ['jira-triage-stale'], pipelineState: 'triage-stale' }
     ]
     const m = computeAutofixMetrics(issues, 'week')
     // Triage outcomes should remain unchanged
@@ -367,9 +417,9 @@ describe('computeAutofixMetrics', () => {
     const now = new Date()
     const recent = new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000).toISOString()
     const issues = [
-      { created: recent, labels: ['jira-autofix'], pipelineState: 'autofix-merged' },
-      { created: recent, labels: ['jira-autofix'], pipelineState: 'autofix-rejected' },
-      { created: recent, labels: ['jira-autofix'], pipelineState: 'autofix-max-retries' }
+      { updated: recent, labels: ['jira-autofix'], pipelineState: 'autofix-merged' },
+      { updated: recent, labels: ['jira-autofix'], pipelineState: 'autofix-rejected' },
+      { updated: recent, labels: ['jira-autofix'], pipelineState: 'autofix-max-retries' }
     ]
     const m = computeAutofixMetrics(issues, 'week')
     // Success rate should still be merged / (merged + rejected + maxRetries)
@@ -381,8 +431,8 @@ describe('computeAutofixMetrics', () => {
 
   it('includes humanAssigned in triageVerdicts and triageTotal', () => {
     const issues = [
-      { created: recent, pipelineState: 'triage-human-assigned', components: [] },
-      { created: recent, pipelineState: 'autofix-merged', components: [] }
+      { updated: recent, pipelineState: 'triage-human-assigned', components: [] },
+      { updated: recent, pipelineState: 'autofix-merged', components: [] }
     ]
     const m = computeAutofixMetrics(issues, 'week')
     expect(m.triageVerdicts.humanAssigned).toBe(1)
@@ -393,7 +443,7 @@ describe('computeAutofixMetrics', () => {
 describe('buildTrendData', () => {
   it('returns weekly data points with breakdown fields', () => {
     const issues = [
-      { created: new Date().toISOString(), pipelineState: 'autofix-merged', components: [] }
+      { updated: new Date().toISOString(), pipelineState: 'autofix-merged', components: [] }
     ]
     const trend = buildTrendData(issues, 'week')
     expect(trend).toHaveLength(4)
@@ -421,16 +471,16 @@ describe('buildTrendData', () => {
     const now = new Date()
     const recent = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString()
     const issues = [
-      { created: recent, pipelineState: 'autofix-review', components: [] },
-      { created: recent, pipelineState: 'autofix-review', components: [] },
-      { created: recent, pipelineState: 'autofix-ci-failing', components: [] },
-      { created: recent, pipelineState: 'autofix-blocked', components: [] },
-      { created: recent, pipelineState: 'autofix-max-retries', components: [] },
-      { created: recent, pipelineState: 'autofix-merged', components: [] },
-      { created: recent, pipelineState: 'triage-missing-info', components: [] },
-      { created: recent, pipelineState: 'triage-stale', components: [] },
-      { created: recent, pipelineState: 'triage-external', components: [] },
-      { created: recent, pipelineState: 'triage-security-review', components: [] }
+      { updated: recent, pipelineState: 'autofix-review', components: [] },
+      { updated: recent, pipelineState: 'autofix-review', components: [] },
+      { updated: recent, pipelineState: 'autofix-ci-failing', components: [] },
+      { updated: recent, pipelineState: 'autofix-blocked', components: [] },
+      { updated: recent, pipelineState: 'autofix-max-retries', components: [] },
+      { updated: recent, pipelineState: 'autofix-merged', components: [] },
+      { updated: recent, pipelineState: 'triage-missing-info', components: [] },
+      { updated: recent, pipelineState: 'triage-stale', components: [] },
+      { updated: recent, pipelineState: 'triage-external', components: [] },
+      { updated: recent, pipelineState: 'triage-security-review', components: [] }
     ]
     const trend = buildTrendData(issues, 'week')
     const lastPoint = trend[trend.length - 1]
@@ -449,7 +499,7 @@ describe('buildTrendData', () => {
     const now = new Date()
     const recent = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString()
     const issues = [
-      { created: recent, pipelineState: 'triage-human-assigned', components: [] }
+      { updated: recent, pipelineState: 'triage-human-assigned', components: [] }
     ]
     const trend = buildTrendData(issues, 'week')
     const lastPoint = trend[trend.length - 1]
@@ -466,8 +516,8 @@ describe('buildTrendData', () => {
     const midLastWeek = new Date(start + (end - start) / 2).toISOString()
     const threeMonthsAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString()
     const issues = [
-      { created: threeMonthsAgo, terminalAt: midLastWeek, pipelineState: 'autofix-merged' },
-      { created: midLastWeek, terminalAt: null, pipelineState: 'autofix-review' }
+      { created: threeMonthsAgo, updated: new Date(end).toISOString(), terminalAt: midLastWeek, pipelineState: 'autofix-merged' },
+      { updated: midLastWeek, terminalAt: null, pipelineState: 'autofix-review' }
     ]
     const trend = buildTrendData(issues, 'lastWeek')
     const lastBucket = trend[trend.length - 1]
@@ -479,7 +529,7 @@ describe('buildTrendData', () => {
     const recent = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
     const old = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString()
     const issues = [
-      { created: old, terminalAt: recent, pipelineState: 'autofix-merged' }
+      { updated: old, terminalAt: recent, pipelineState: 'autofix-merged' }
     ]
     const trend = buildTrendData(issues, 'week')
     const lastBucket = trend[trend.length - 1]
@@ -559,23 +609,26 @@ describe('extractTerminalAt', () => {
 describe('computeAutofixMetrics with lastWeek', () => {
   it('uses terminalAt for terminal issues in lastWeek window', () => {
     const { start, end } = getLastWeekBounds()
-    const midLastWeek = new Date(start + (end - start) / 2).toISOString()
-    const threeMonthsAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString()
+    const lastMonday = new Date(start).toISOString()
+    const thisMonday = new Date(end).toISOString()
     const issues = [
-      { created: threeMonthsAgo, terminalAt: midLastWeek, pipelineState: 'autofix-merged' },
-      { created: midLastWeek, terminalAt: null, pipelineState: 'autofix-review' },
-      { created: threeMonthsAgo, terminalAt: null, pipelineState: 'autofix-merged' }
+      { updated: thisMonday, terminalAt: lastMonday, pipelineState: 'autofix-merged' },
+      { updated: lastMonday, terminalAt: null, pipelineState: 'autofix-review' },
+      { updated: lastMonday, terminalAt: null, pipelineState: 'autofix-rejected' },
+      { updated: thisMonday, terminalAt: thisMonday, pipelineState: 'autofix-merged' },
+      { updated: lastMonday, terminalAt: new Date(start - 1).toISOString(), pipelineState: 'autofix-merged' }
     ]
     const m = computeAutofixMetrics(issues, 'lastWeek')
     expect(m.autofixStates.merged).toBe(1)
     expect(m.autofixStates.review).toBe(1)
-    expect(m.windowTotal).toBe(2)
+    expect(m.autofixStates.rejected).toBe(1)
+    expect(m.windowTotal).toBe(3)
   })
 
   it('does not include terminal issues outside lastWeek window', () => {
     const twoWeeksAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString()
     const issues = [
-      { created: twoWeeksAgo, terminalAt: twoWeeksAgo, pipelineState: 'autofix-merged' }
+      { updated: twoWeeksAgo, terminalAt: twoWeeksAgo, pipelineState: 'autofix-merged' }
     ]
     const m = computeAutofixMetrics(issues, 'lastWeek')
     expect(m.autofixStates.merged).toBe(0)

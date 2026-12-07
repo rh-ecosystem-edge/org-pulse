@@ -868,12 +868,9 @@ test.describe('AI Impact Views @ai-impact', () => {
 
   test('should redirect legacy SOTU hash to home', async ({ page }) => {
     await page.goto('/#/ai-impact/state-of-the-union');
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    // Should redirect to home (root hash)
-    const url = page.url();
-    expect(url).toMatch(/\/#?\/?$/);
+    await expect(page).toHaveURL('/#/?projectId=osac');
+    await expect(page.getByRole('heading', { name: 'State of the Union', exact: true })).toBeVisible();
 
     expect(page.errors).toHaveLength(0);
   });

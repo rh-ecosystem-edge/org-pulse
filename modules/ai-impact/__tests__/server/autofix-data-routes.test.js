@@ -20,9 +20,9 @@ describe('AutoFix file-backed snapshot freshness', () => {
     vi.useRealTimers();
   });
 
-  function read() {
+  function read(projectId = 'osac') {
     const res = { json: vi.fn() };
-    handler({ query: { projectId: 'osac', timeWindow: 'week' } }, res);
+    handler({ query: { projectId, timeWindow: 'week' } }, res);
     return res.json.mock.calls[0][0];
   }
 
@@ -32,13 +32,20 @@ describe('AutoFix file-backed snapshot freshness', () => {
 
     fixture.publish({
       fetchedAt: '2026-10-12T08:04:04Z',
-      issues: [blockedIssue('2026-10-08T18:36:00Z')]
+      issues: [
+        blockedIssue('2026-01-01', '2026-10-08T18:36:00Z'),
+        { ...blockedIssue('2026-01-01', '2026-08-01'), key: 'TEST-102' }
+      ]
     });
     expect(read()).toMatchObject({
       fetchedAt: '2026-10-12T08:04:04Z',
       metrics: { windowTotal: 1, autofixTotal: 1, autofixStates: { blocked: 1 } },
-      issues: [{ key: 'OSAC-6214', pipelineState: 'autofix-blocked' }]
+      issues: [
+        { key: 'TEST-101', created: '2026-01-01', updated: '2026-10-08T18:36:00Z', pipelineState: 'autofix-blocked' },
+        { key: 'TEST-102' }
+      ]
     });
+    expect(read().trendData.at(-1)).toMatchObject({ total: 1, blocked: 1 });
   });
 
   it('returns the existing empty state when a previously loaded snapshot is removed', () => {
@@ -46,6 +53,37 @@ describe('AutoFix file-backed snapshot freshness', () => {
     expect(read().issues).toHaveLength(1);
     fixture.remove();
     expect(read()).toMatchObject({ fetchedAt: null, issues: [], metrics: { windowTotal: 0 } });
+  });
+
+  it('uses Updated for summary and trend counts from a project-qualified publication', () => {
+    const projectId = 'test-project';
+    const issues = [
+      blockedIssue('2026-01-01', '2026-10-08T18:36:00Z'),
+      {
+        ...blockedIssue('2026-10-08T18:36:00Z'),
+        key: 'TEST-102',
+        updated: undefined,
+        labels: ['jira-autofix-review'],
+        pipelineState: 'autofix-review'
+      }
+    ];
+    fixture.publishProject({
+      schemaVersion: 1,
+      projectId,
+      artifactKey: 'sources/autofix/issues.json',
+      generatedAt: '2026-10-12T08:04:04Z',
+      state: 'supported',
+      freshness: 'fresh',
+      data: { projectId, issues }
+    });
+
+    const payload = read(projectId);
+    expect(payload).toMatchObject({
+      projectId,
+      metrics: { windowTotal: 1, totalIssues: 2, autofixStates: { blocked: 1, review: 0 } }
+    });
+    expect(payload.issues.map(issue => issue.key)).toEqual(['TEST-101', 'TEST-102']);
+    expect(payload.trendData.at(-1)).toMatchObject({ total: 1, blocked: 1 });
   });
 
   it('reports a successful no-change collection independently of the snapshot timestamp', () => {

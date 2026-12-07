@@ -235,7 +235,7 @@ module.exports = function registerRoutes(router, context) {
    *           type: string
    *           enum: [week, lastWeek, month, 3months]
    *           default: month
-   *         description: Time window for metric computation. lastWeek uses calendar week (Mon-Sun) with terminalAt for resolved issues.
+   *         description: Time window for metric computation based on Jira Updated. lastWeek uses the previous UTC calendar week (Mon-Sun), with terminalAt taking precedence for terminal issues when present.
    *       - in: query
    *         name: components
    *         schema:

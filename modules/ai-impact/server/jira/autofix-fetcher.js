@@ -130,13 +130,16 @@ function getLastWeekBounds() {
   return { start: lastMonday.getTime(), end: thisMonday.getTime() };
 }
 
-function issueInWindow(issue, windowStart, windowEnd, isLastWeek) {
+function issueTimestamp(issue, isLastWeek) {
   if (isLastWeek && TERMINAL_STATES.has(issue.pipelineState) && issue.terminalAt) {
-    const t = new Date(issue.terminalAt).getTime();
-    return t >= windowStart && t < windowEnd;
+    return Date.parse(issue.terminalAt);
   }
-  const c = new Date(issue.created).getTime();
-  return c >= windowStart && c < windowEnd;
+  return Date.parse(issue.updated);
+}
+
+function issueInWindow(issue, windowStart, windowEnd, isLastWeek) {
+  const timestamp = issueTimestamp(issue, isLastWeek);
+  return timestamp >= windowStart && timestamp < windowEnd;
 }
 
 function computeAutofixMetrics(issues, timeWindow) {
@@ -226,12 +229,7 @@ function computeAutofixMetrics(issues, timeWindow) {
   };
 }
 
-// Buckets issues by created date but uses current pipelineState. An issue
-// created 3 weeks ago that later moved to autofix-merged appears as "merged"
-// in the week it was created, not when it was merged. This is a known
-// limitation — Jira labels don't carry timestamps for state transitions.
-// The 'lastWeek' time window mitigates this for terminal states by using
-// terminalAt (from the Jira changelog) instead of created.
+// Bucket current pipeline states by the same timestamps used for the summary.
 function buildTrendData(issues, timeWindow) {
   const isLastWeek = timeWindow === 'lastWeek';
   const weekCounts = (timeWindow === 'week' || isLastWeek) ? 4 : timeWindow === 'month' ? 8 : 13;
@@ -257,12 +255,9 @@ function buildTrendData(issues, timeWindow) {
 
   for (const issue of issues) {
     const state = issue.pipelineState;
-    const useTerminalAt = isLastWeek && TERMINAL_STATES.has(state) && issue.terminalAt;
-    const ts = useTerminalAt
-      ? new Date(issue.terminalAt).getTime()
-      : new Date(issue.created).getTime();
+    const ts = issueTimestamp(issue, isLastWeek);
 
-    if (ts < earliest || ts >= latest) continue;
+    if (!(ts >= earliest && ts < latest)) continue;
 
     const bucketIdx = Math.floor((ts - earliest) / MS_PER_WEEK);
     if (bucketIdx < 0 || bucketIdx >= buckets.length) continue;

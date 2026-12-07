@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { Line } from 'vue-chartjs'
 import AutofixContent from '../../client/components/AutofixContent.vue'
 
 // Mock vue-chartjs
@@ -84,6 +85,35 @@ const MOCK_DATA = {
 }
 
 describe('AutofixContent', () => {
+  it('uses Updated for component-filtered counts, trend and issue rows', async () => {
+    const [issue, otherIssue] = MOCK_DATA.issues
+    const wrapper = mount(AutofixContent, {
+      props: {
+        autofixData: {
+          ...MOCK_DATA,
+          issues: [
+            { ...issue, key: 'TEST-101', created: daysAgo(60), updated: daysAgo(1) },
+            { ...issue, key: 'TEST-102', created: daysAgo(60), updated: daysAgo(40) },
+            otherIssue
+          ]
+        },
+        timeWindow: 'week'
+      }
+    })
+    const components = wrapper.findAll('select').find(select => select.text().includes('All Components'))
+    await components.setValue('Model Server')
+
+    const rows = wrapper.findAll('tbody tr').map(row => row.text())
+    expect(rows).toContainEqual(expect.stringContaining('TEST-101'))
+    expect(rows).not.toContainEqual(expect.stringContaining('TEST-102'))
+    const totalLabel = wrapper.findAll('div').find(div => div.text() === 'Total Issues')
+    expect(totalLabel.element.previousElementSibling.textContent).toBe('1')
+    const reviewTrend = wrapper.findAllComponents(Line)
+      .flatMap(chart => chart.props('data').datasets)
+      .find(dataset => dataset.label === 'Under Review')
+    expect(reviewTrend.data).toEqual([0, 0, 0, 1])
+  })
+
   it('renders summary stat cards with metric values', () => {
     const wrapper = mount(AutofixContent, {
       props: { autofixData: MOCK_DATA, loading: false, timeWindow: 'month' }
@@ -197,10 +227,10 @@ describe('AutofixContent', () => {
       const data = {
         ...MOCK_DATA,
         issues: [
-          { key: 'TEST-1', created: daysAgo(1), labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] },
-          { key: 'TEST-2', created: daysAgo(2), labels: ['jira-autofix-review'], pipelineState: 'autofix-review', components: [] },
-          { key: 'TEST-3', created: daysAgo(3), labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable', components: [] },
-          { key: 'TEST-4', created: daysAgo(4), labels: ['other-label'], pipelineState: 'unknown', components: [] }
+          { key: 'TEST-1', created: daysAgo(1), updated: daysAgo(1), labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] },
+          { key: 'TEST-2', created: daysAgo(2), updated: daysAgo(2), labels: ['jira-autofix-review'], pipelineState: 'autofix-review', components: [] },
+          { key: 'TEST-3', created: daysAgo(3), updated: daysAgo(3), labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable', components: [] },
+          { key: 'TEST-4', created: daysAgo(4), updated: daysAgo(4), labels: ['other-label'], pipelineState: 'unknown', components: [] }
         ],
         metrics: {
           ...MOCK_DATA.metrics,
@@ -218,8 +248,8 @@ describe('AutofixContent', () => {
       const data = {
         ...MOCK_DATA,
         issues: [
-          { key: 'TEST-1', created: daysAgo(1), labels: ['jira-autofix-merged', 'other'], pipelineState: 'autofix-merged', components: [] },
-          { key: 'TEST-2', created: daysAgo(2), labels: ['jira-triage-stale'], pipelineState: 'triage-stale', components: [] }
+          { key: 'TEST-1', created: daysAgo(1), updated: daysAgo(1), labels: ['jira-autofix-merged', 'other'], pipelineState: 'autofix-merged', components: [] },
+          { key: 'TEST-2', created: daysAgo(2), updated: daysAgo(2), labels: ['jira-triage-stale'], pipelineState: 'triage-stale', components: [] }
         ],
         metrics: {
           ...MOCK_DATA.metrics,
@@ -236,8 +266,8 @@ describe('AutofixContent', () => {
       const data = {
         ...MOCK_DATA,
         issues: [
-          { key: 'TEST-1', created: daysAgo(1), labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] },
-          { key: 'TEST-2', created: daysAgo(2), labels: ['jira-autofix'], pipelineState: 'autofix-ready', components: [] }
+          { key: 'TEST-1', created: daysAgo(1), updated: daysAgo(1), labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] },
+          { key: 'TEST-2', created: daysAgo(2), updated: daysAgo(2), labels: ['jira-autofix'], pipelineState: 'autofix-ready', components: [] }
         ],
         metrics: {
           ...MOCK_DATA.metrics,
@@ -270,10 +300,10 @@ describe('AutofixContent', () => {
       const data = {
         ...MOCK_DATA,
         issues: [
-          { created: daysAgo(1), key: 'PROJ-1', labels: ['jira-autofix'], pipelineState: 'autofix-ready', components: [] },
-          { created: daysAgo(2), key: 'PROJ-2', labels: ['jira-autofix', 'jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] },
-          { created: daysAgo(3), key: 'PROJ-3', labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] },
-          { created: daysAgo(4), key: 'OTHER-1', labels: ['jira-triage-stale'], pipelineState: 'triage-stale', components: [] }
+          { created: daysAgo(1), updated: daysAgo(1), key: 'PROJ-1', labels: ['jira-autofix'], pipelineState: 'autofix-ready', components: [] },
+          { created: daysAgo(2), updated: daysAgo(2), key: 'PROJ-2', labels: ['jira-autofix', 'jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] },
+          { created: daysAgo(3), updated: daysAgo(3), key: 'PROJ-3', labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] },
+          { created: daysAgo(4), updated: daysAgo(4), key: 'OTHER-1', labels: ['jira-triage-stale'], pipelineState: 'triage-stale', components: [] }
         ],
         metrics: {
           ...MOCK_DATA.metrics,
@@ -317,15 +347,15 @@ describe('AutofixContent', () => {
         ...MOCK_DATA,
         issues: [
           // Has jira-autofix label only (queued, not yet processed or human took over) - eligible
-          { key: 'PROJ-1', created: daysAgo(1), labels: ['jira-autofix'], pipelineState: 'triage-pending', components: [] },
+          { key: 'PROJ-1', created: daysAgo(1), updated: daysAgo(1), labels: ['jira-autofix'], pipelineState: 'triage-pending', components: [] },
           // Has autofix-* state only (bot processing, label removed) - eligible
-          { key: 'PROJ-2', created: daysAgo(2), labels: ['jira-autofix-ready'], pipelineState: 'autofix-ready', components: [] },
+          { key: 'PROJ-2', created: daysAgo(2), updated: daysAgo(2), labels: ['jira-autofix-ready'], pipelineState: 'autofix-ready', components: [] },
           // Has BOTH state and label - eligible
-          { key: 'PROJ-3', created: daysAgo(3), labels: ['jira-autofix', 'jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] },
+          { key: 'PROJ-3', created: daysAgo(3), updated: daysAgo(3), labels: ['jira-autofix', 'jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] },
           // Has neither - not eligible
-          { key: 'PROJ-4', created: daysAgo(4), labels: ['other'], pipelineState: 'triage-not-fixable', components: [] },
+          { key: 'PROJ-4', created: daysAgo(4), updated: daysAgo(4), labels: ['other'], pipelineState: 'triage-not-fixable', components: [] },
           // Other project issue - not in filter
-          { key: 'OTHER-1', created: daysAgo(5), labels: ['jira-autofix'], pipelineState: 'autofix-ready', components: [] }
+          { key: 'OTHER-1', created: daysAgo(5), updated: daysAgo(5), labels: ['jira-autofix'], pipelineState: 'autofix-ready', components: [] }
         ],
         metrics: {
           ...MOCK_DATA.metrics,
@@ -354,11 +384,11 @@ describe('AutofixContent', () => {
         ...MOCK_DATA,
         issues: [
           // Has jira-autofix label, missing pipelineState - eligible
-          { created: daysAgo(1), key: 'PROJ-1', labels: ['jira-autofix'], pipelineState: null, components: [] },
-          { created: daysAgo(2), key: 'PROJ-2', labels: ['jira-autofix'], pipelineState: undefined, components: [] },
-          { created: daysAgo(3), key: 'PROJ-3', labels: ['jira-autofix'], components: [] },
+          { created: daysAgo(1), updated: daysAgo(1), key: 'PROJ-1', labels: ['jira-autofix'], pipelineState: null, components: [] },
+          { created: daysAgo(2), updated: daysAgo(2), key: 'PROJ-2', labels: ['jira-autofix'], pipelineState: undefined, components: [] },
+          { created: daysAgo(3), updated: daysAgo(3), key: 'PROJ-3', labels: ['jira-autofix'], components: [] },
           // No label, missing pipelineState - not eligible
-          { created: daysAgo(4), key: 'PROJ-4', labels: ['other'], pipelineState: null, components: [] }
+          { created: daysAgo(4), updated: daysAgo(4), key: 'PROJ-4', labels: ['other'], pipelineState: null, components: [] }
         ],
         metrics: {
           ...MOCK_DATA.metrics,
@@ -382,8 +412,8 @@ describe('AutofixContent', () => {
         ...MOCK_DATA,
         issues: [
           // Has jira-autofix label, null pipelineState - should not crash when computing trends
-          { created: daysAgo(1), key: 'PROJ-1', labels: ['jira-autofix'], pipelineState: null, components: [] },
-          { created: daysAgo(2), key: 'PROJ-2', labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] }
+          { created: daysAgo(1), updated: daysAgo(1), key: 'PROJ-1', labels: ['jira-autofix'], pipelineState: null, components: [] },
+          { created: daysAgo(2), updated: daysAgo(2), key: 'PROJ-2', labels: ['jira-autofix-merged'], pipelineState: 'autofix-merged', components: [] }
         ],
         metrics: {
           ...MOCK_DATA.metrics,
@@ -439,10 +469,10 @@ describe('AutofixContent', () => {
       },
       trendData: MOCK_DATA.trendData,
       issues: [
-        { key: 'OSAC-READY', summary: 'queued', status: 'New', created: daysAgo(1), labels: ['jira-autofix'], components: [], pipelineState: 'autofix-ready' },
-        { key: 'OSAC-MERGED', summary: 'merged', status: 'ON_QA', created: daysAgo(2), labels: ['jira-autofix-merged'], components: [], pipelineState: 'autofix-merged' },
-        { key: 'OSAC-STALE', summary: 'stale but still jira-autofix', status: 'New', created: daysAgo(3), labels: ['jira-autofix', 'jira-triage-stale'], components: [], pipelineState: 'triage-stale' },
-        { key: 'OSAC-SEC', summary: 'security but still jira-autofix', status: 'New', created: daysAgo(4), labels: ['jira-autofix', 'jira-triage-security-review'], components: [], pipelineState: 'triage-security-review' }
+        { key: 'OSAC-READY', summary: 'queued', status: 'New', created: daysAgo(1), updated: daysAgo(1), labels: ['jira-autofix'], components: [], pipelineState: 'autofix-ready' },
+        { key: 'OSAC-MERGED', summary: 'merged', status: 'ON_QA', created: daysAgo(2), updated: daysAgo(2), labels: ['jira-autofix-merged'], components: [], pipelineState: 'autofix-merged' },
+        { key: 'OSAC-STALE', summary: 'stale but still jira-autofix', status: 'New', created: daysAgo(3), updated: daysAgo(3), labels: ['jira-autofix', 'jira-triage-stale'], components: [], pipelineState: 'triage-stale' },
+        { key: 'OSAC-SEC', summary: 'security but still jira-autofix', status: 'New', created: daysAgo(4), updated: daysAgo(4), labels: ['jira-autofix', 'jira-triage-security-review'], components: [], pipelineState: 'triage-security-review' }
       ]
     }
 

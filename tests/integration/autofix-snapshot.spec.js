@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const { once } = require('node:events');
 const { createAutofixSnapshotFixture, blockedIssue } = require('../helpers/autofix-snapshot');
 
-test('AutoFix shows a newly published blocked issue without restarting its backend @ai-impact', async ({ page }) => {
+test('AutoFix reports newly updated issues from a replaced snapshot @ai-impact', async ({ page }) => {
   const fixture = createAutofixSnapshotFixture();
   const server = fixture.app.listen(0, '127.0.0.1');
   try {
@@ -23,11 +23,15 @@ test('AutoFix shows a newly published blocked issue without restarting its backe
     });
     await page.goto('/#/ai-impact/autofix?projectId=osac');
     await page.locator('select').filter({ has: page.locator('option[value="week"]') }).selectOption('week');
-    await expect(page.getByRole('row').filter({ hasText: 'OSAC-6214' })).toHaveCount(0);
+    await expect(page.getByRole('row').filter({ hasText: 'TEST-101' })).toHaveCount(0);
 
+    const oldCreation = new Date(now - 120 * 86400000).toISOString();
     fixture.publish({
       fetchedAt: currentFetchedAt,
-      issues: [blockedIssue(new Date(now - 4 * 86400000).toISOString())]
+      issues: [
+        blockedIssue(oldCreation, new Date(now - 4 * 86400000).toISOString()),
+        { ...blockedIssue(oldCreation, new Date(now - 40 * 86400000).toISOString()), key: 'TEST-102' }
+      ]
     });
     fixture.publishStatus({ schemaVersion: 1, status: 'success', lastSuccessfulRunAt, contentChanged: false },
       { schemaVersion: 1, revision: 'b'.repeat(40), lastSuccessfulSyncAt: lastSuccessfulRunAt });
@@ -35,14 +39,17 @@ test('AutoFix shows a newly published blocked issue without restarting its backe
     await page.reload();
     const payload = await (await responsePromise).json();
     expect(payload.fetchedAt).toBe(currentFetchedAt);
-    expect(payload.issues).toEqual([expect.objectContaining({ key: 'OSAC-6214', pipelineState: 'autofix-blocked' })]);
+    expect(payload.issues.map(issue => issue.key)).toEqual(['TEST-101', 'TEST-102']);
     await page.locator('select').filter({ has: page.locator('option[value="week"]') }).selectOption('week');
-    const row = page.getByRole('row').filter({ hasText: 'OSAC-6214' });
+    const row = page.getByRole('row').filter({ hasText: 'TEST-101' });
     await expect(row).toBeVisible();
     await expect(row).toContainText('AI Blocked');
+    await expect(page.getByRole('row').filter({ hasText: 'TEST-102' })).toHaveCount(0);
     await expect(page.getByText(/Last collection.*No issue changes/)).toBeVisible();
     const weekResponse = await page.request.get(apiUrl + '?projectId=osac&timeWindow=week');
-    expect((await weekResponse.json()).metrics).toMatchObject({ windowTotal: 1, autofixStates: { blocked: 1 } });
+    const weekPayload = await weekResponse.json();
+    expect(weekPayload.metrics).toMatchObject({ windowTotal: 1, autofixStates: { blocked: 1 } });
+    expect(weekPayload.trendData.at(-1)).toMatchObject({ total: 1, blocked: 1 });
 
     const lastSuccessfulSyncAt = new Date(now + 60000).toISOString();
     fixture.publishStatus(null, { schemaVersion: 1, revision: 'c'.repeat(40), lastSuccessfulSyncAt });

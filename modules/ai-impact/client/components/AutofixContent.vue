@@ -72,9 +72,9 @@ function getLastWeekBounds() {
 
 function issueTimestamp(issue, isLastWeek) {
   if (isLastWeek && TERMINAL_STATES.has(issue.pipelineState) && issue.terminalAt) {
-    return new Date(issue.terminalAt).getTime()
+    return Date.parse(issue.terminalAt)
   }
-  return new Date(issue.created).getTime()
+  return Date.parse(issue.updated)
 }
 
 const SHORT_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -688,7 +688,7 @@ function buildHumanAssignedJql() {
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
               <div class="absolute right-0 top-6 z-20 hidden group-hover:block w-56 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg dark:shadow-gray-900/50 p-3 text-xs text-gray-700 dark:text-gray-300 text-left">
-                Count of all Jira issues carrying triage or autofix pipeline labels{{ selectedProject !== 'all' ? ' in ' + selectedProject : '' }}, created within the selected time window.
+                Count of Jira issues carrying triage or autofix pipeline labels{{ selectedProject !== 'all' ? ' in ' + selectedProject : '' }} updated within the selected time window. Last Week uses the terminal date when available for merged, rejected and max-retry issues.
               </div>
             </div>
             <div class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ metrics.windowTotal }}</div>
