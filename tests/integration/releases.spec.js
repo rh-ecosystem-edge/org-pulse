@@ -1147,8 +1147,28 @@ test.describe('Releases Planning Health @releases', () => {
  * TEST1-1004 (moved, also blocker priority).
  */
 test.describe('Releases Feature Tracking @releases', () => {
+  const isoDayFromNow = days => {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    return date.toISOString().slice(0, 10);
+  };
+
+  // The default release is the nearest upcoming GA, so the demo registry's fixed GA dates
+  // are replaced with dates relative to today to keep the default deterministic.
+  async function pinRegistryGa(page, gaByReleaseId) {
+    await page.route(/\/api\/modules\/releases\/registry(\?.*)?$/, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.releases = body.releases.map(release => gaByReleaseId[release.id]
+        ? { ...release, milestones: { ...release.milestones, ga: gaByReleaseId[release.id] } }
+        : release);
+      await route.fulfill({ response, json: body });
+    });
+  }
+
   test.beforeEach(async ({ page }) => {
     setupErrorTracking(page);
+    await pinRegistryGa(page, { 'rhoai-2.14': isoDayFromNow(30), 'rhoai-2.15': isoDayFromNow(120) });
   });
 
   test.afterEach(async ({ page }, testInfo) => {
@@ -1166,7 +1186,7 @@ test.describe('Releases Feature Tracking @releases', () => {
   test('loads the default release and renders flat feature rows with scope-change state', async ({ page }) => {
     await openFeatureTrackingTab(page);
 
-    // RHOAI 2.14 sorts first in the registry, so it's the default selection.
+    // RHOAI 2.14 has the nearest upcoming GA (pinned in beforeEach), so it's the default selection.
     await expect(page.locator('button', { hasText: 'RHOAI 2.14' })).toBeVisible();
 
     const table = page.locator('table');
@@ -1176,6 +1196,16 @@ test.describe('Releases Feature Tracking @releases', () => {
     await expect(table.getByText('Added', { exact: true })).toBeVisible();
     await expect(table.getByText('Dropped', { exact: true })).toBeVisible();
     await expect(table.getByText('Moved', { exact: true })).toBeVisible();
+
+    expect(page.errors).toHaveLength(0);
+  });
+
+  test('defaults to the release with the nearest upcoming GA', async ({ page }) => {
+    await pinRegistryGa(page, { 'rhoai-2.14': isoDayFromNow(120), 'rhoai-2.15': isoDayFromNow(30) });
+    await openFeatureTrackingTab(page);
+
+    await expect(page.locator('table').getByText('TEST1-2001')).toBeVisible();
+    await expect(page.locator('table').getByText('TEST1-1001')).toHaveCount(0);
 
     expect(page.errors).toHaveLength(0);
   });
@@ -1197,15 +1227,49 @@ test.describe('Releases Feature Tracking @releases', () => {
   test('a filter chip narrows the table to that scope change', async ({ page }) => {
     await openFeatureTrackingTab(page);
 
-    await page.getByText('Added', { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Show Added features' }).click();
     await page.waitForTimeout(500);
 
     await expect(page.locator('table tbody tr')).toHaveCount(1);
     await expect(page.locator('table').getByText('TEST1-1002')).toBeVisible();
 
-    await page.locator('button', { hasText: 'Clear filter' }).click();
+    await page.locator('button', { hasText: 'Show all tracked features' }).click();
     await page.waitForTimeout(500);
     await expect(page.locator('table tbody tr')).toHaveCount(4);
+
+    expect(page.errors).toHaveLength(0);
+  });
+
+  test('the Initial Scope card selects the baseline population including dropped and moved features', async ({ page }) => {
+    await openFeatureTrackingTab(page);
+
+    // Keyboard activation: the card exposes a real button with a pressed state.
+    const initialScope = page.getByRole('button', { name: 'Show Initial Scope features' });
+    await initialScope.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+
+    // Retained, dropped and moved; the added feature (TEST1-1002) was not in the baseline.
+    await expect(page.locator('table tbody tr')).toHaveCount(3);
+    await expect(page.locator('table').getByText('TEST1-1002')).toHaveCount(0);
+
+    await page.locator('button', { hasText: 'Show all tracked features' }).click();
+    await page.waitForTimeout(500);
+    await expect(page.locator('table tbody tr')).toHaveCount(4);
+
+    expect(page.errors).toHaveLength(0);
+  });
+
+  test('shows the Added From source in the Scope column and metric info triggers', async ({ page }) => {
+    await openFeatureTrackingTab(page);
+
+    await expect(page.locator('table').getByText('← RHOAI 2.15 (RHOAI-2.15)')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'About Release outcome' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'About Initial Scope' })).toBeVisible();
+    // Fixture has no completed feature, so the Completed card shows 0 and is not selectable.
+    await expect(page.getByRole('button', { name: 'About Completed' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Show Completed features' })).toHaveCount(0);
+    await expect(page.getByText('Baseline:')).toBeVisible();
 
     expect(page.errors).toHaveLength(0);
   });
@@ -1213,7 +1277,7 @@ test.describe('Releases Feature Tracking @releases', () => {
   test('the Blocker Priority filter excludes a moved feature even though it is blocker priority', async ({ page }) => {
     await openFeatureTrackingTab(page);
 
-    await page.getByText('Blocker Priority', { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Show Blocker Priority features' }).click();
     await page.waitForTimeout(500);
 
     // Only TEST1-1002 (added) qualifies; TEST1-1004 (moved) is blocker
